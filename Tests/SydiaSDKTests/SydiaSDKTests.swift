@@ -98,16 +98,48 @@ final class SydiaSDKTests: XCTestCase {
             XCTAssertEqual(request.httpMethod, "POST")
             XCTAssertEqual(request.url?.path, "/store/v1/accounts")
             XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
-            return .init(status: 201, body: #"{"account_id":"acc_abc","account_token":"tok_123"}"#)
+            return .init(status: 201, body: #"{"account_id":"acc_abc","account_token":"tok_123","recovery_key":"rec_abc123"}"#)
         }
         let expectation = expectation(description: "createAccount")
         storeClient().createAccount { account, error in
             XCTAssertNil(error)
             XCTAssertEqual(account?.accountID, "acc_abc")
             XCTAssertEqual(account?.accountToken, "tok_123")
+            XCTAssertEqual(account?.recoveryKey, "rec_abc123")
             expectation.fulfill()
         }
         wait(for: [expectation], timeout: 5)
+    }
+
+    func testRecoverAccountRotatesCredentials() {
+        MockURLProtocol.handler = { request in
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertEqual(request.url?.path, "/store/v1/accounts/recover")
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            let body = MockURLProtocol.bodyJSON(request)
+            XCTAssertEqual(body["recovery_key"] as? String, "rec_old")
+            return .init(body: #"{"account_id":"acc_abc","account_token":"tok_new","recovery_key":"rec_new"}"#)
+        }
+        let expectation = expectation(description: "recover")
+        storeClient().recoverAccount(withRecoveryKey: "rec_old") { account, error in
+            XCTAssertNil(error)
+            XCTAssertEqual(account?.accountID, "acc_abc")
+            XCTAssertEqual(account?.accountToken, "tok_new")
+            XCTAssertEqual(account?.recoveryKey, "rec_new")
+            expectation.fulfill()
+        }
+        wait(for: [expectation], timeout: 5)
+    }
+
+    func testRecoverAccountRejectsEmptyKeyLocally() {
+        let expectation = expectation(description: "empty key")
+        storeClient().recoverAccount(withRecoveryKey: "") { account, error in
+            XCTAssertNil(account)
+            XCTAssertEqual((error as NSError?)?.code, SydiaSDKErrorCode.invalidArguments.rawValue)
+            expectation.fulfill()
+        }
+        wait(for: [expectation], timeout: 5)
+        XCTAssertEqual(MockURLProtocol.requestCount, 0)
     }
 
     func testFetchProductsAndPriceFormatting() {
@@ -116,7 +148,9 @@ final class SydiaSDKTests: XCTestCase {
             XCTAssertEqual(request.url?.path, "/store/v1/repos/main/products")
             return .init(body: """
             {"repo":"main","products":[
-              {"repo":"main","name":"paidapp","price_cents":299,"currency":"USD"},
+              {"repo":"main","name":"paidapp","price_cents":299,"currency":"USD",
+               "title":"Paid App","synopsis":"Does paid things","version":"1.2.3","architecture":"iphoneos-arm64",
+               "section":"Tweaks","size_bytes":12345,"installed_size_kib":42,"sha256":"abc123","depends":"firmware (>= 1.0)"},
               {"repo":"main","name":"euroapp","price_cents":1050,"currency":"EUR"}
             ]}
             """)
@@ -129,8 +163,49 @@ final class SydiaSDKTests: XCTestCase {
             XCTAssertEqual(products?[0].name, "paidapp")
             XCTAssertEqual(products?[0].priceCents, 299)
             XCTAssertEqual(products?[0].formattedPrice, "$2.99")
+            XCTAssertEqual(products?[0].title, "Paid App")
+            XCTAssertEqual(products?[0].synopsis, "Does paid things")
+            XCTAssertEqual(products?[0].version, "1.2.3")
+            XCTAssertEqual(products?[0].architecture, "iphoneos-arm64")
+            XCTAssertEqual(products?[0].section, "Tweaks")
+            XCTAssertEqual(products?[0].sizeBytes, 12345)
+            XCTAssertEqual(products?[0].installedSizeKiB?.intValue, 42)
+            XCTAssertEqual(products?[0].sha256, "abc123")
+            XCTAssertEqual(products?[0].depends, "firmware (>= 1.0)")
+            // Metadata absent: safe defaults.
+            XCTAssertEqual(products?[1].title, "euroapp")
+            XCTAssertEqual(products?[1].synopsis, "")
+            XCTAssertEqual(products?[1].sizeBytes, 0)
+            XCTAssertNil(products?[1].installedSizeKiB)
             XCTAssertEqual(products?[1].currency, "EUR")
             XCTAssertEqual(products?[1].formattedPrice, "10.50 EUR")
+            XCTAssertEqual(client.cachedProducts.count, 2)
+            expectation.fulfill()
+        }
+        wait(for: [expectation], timeout: 5)
+    }
+
+    func testFetchAllProductsAcrossRepos() {
+        MockURLProtocol.handler = { request in
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertEqual(request.url?.path, "/store/v1/products")
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            return .init(body: """
+            {"products":[
+              {"repo":"main","name":"paidapp","price_cents":299,"currency":"USD","title":"Paid App","version":"1.0"},
+              {"repo":"beta","name":"betaapp","price_cents":99,"currency":"USD"}
+            ]}
+            """)
+        }
+        let client = storeClient()
+        let expectation = expectation(description: "all products")
+        client.fetchAllProducts { products, error in
+            XCTAssertNil(error)
+            XCTAssertEqual(products?.count, 2)
+            XCTAssertEqual(products?[0].repo, "main")
+            XCTAssertEqual(products?[0].title, "Paid App")
+            XCTAssertEqual(products?[1].repo, "beta")
+            XCTAssertEqual(products?[1].name, "betaapp")
             XCTAssertEqual(client.cachedProducts.count, 2)
             expectation.fulfill()
         }
@@ -148,7 +223,8 @@ final class SydiaSDKTests: XCTestCase {
             return .init(status: 201, body: """
             {"order":{"id":"ord_1","account_id":"acc_1","repo":"main","product":"paidapp",
              "amount_cents":299,"currency":"USD","status":"pending","created_at":"2026-12-29T04:00:00Z",
-             "paid_at":null,"provider_txn_id":null,"simulated":false}}
+             "paid_at":null,"provider_txn_id":null,"simulated":false,
+             "checkout_url":"https://checkout.stripe.test/cs_1","payment_provider":"stripe"}}
             """)
         }
         let client = storeClient()
@@ -172,6 +248,8 @@ final class SydiaSDKTests: XCTestCase {
             XCTAssertEqual(order?.status, .pending)
             XCTAssertEqual(order?.statusString, "pending")
             XCTAssertEqual(order?.simulated, false)
+            XCTAssertEqual(order?.checkoutURL, "https://checkout.stripe.test/cs_1")
+            XCTAssertEqual(order?.paymentProvider, "stripe")
             expectation.fulfill()
         }
         wait(for: [expectation], timeout: 5)
@@ -232,10 +310,12 @@ final class SydiaSDKTests: XCTestCase {
         MockURLProtocol.handler = { request in
             XCTAssertEqual(request.url?.path, "/store/v1/download/main/paidapp/1.0.0/iphoneos-arm64")
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer acct_token")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-Sydia-Device-Token"), "dev_token")
             return .init(status: 403, body: #"{"error":{"code":"entitlement_required","message":"Purchase required to download this package"}}"#)
         }
         let client = storeClient()
         client.updateAccountToken("acct_token")
+        client.updateDeviceToken("dev_token")
         let expectation = expectation(description: "download denied")
         client.downloadPackage(forRepo: "main", name: "paidapp", version: "1.0.0", architecture: "iphoneos-arm64") { data, error in
             XCTAssertNil(data)
@@ -249,15 +329,110 @@ final class SydiaSDKTests: XCTestCase {
     }
 
     func testDownloadReturnsDebBytesWhenEntitled() {
-        MockURLProtocol.handler = { _ in
-            .init(status: 200, body: "!<arch>\ndeb-bytes", headers: ["Content-Type": "application/vnd.debian.binary-package"])
+        MockURLProtocol.handler = { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-Sydia-Device-Token"), "dev_token")
+            return .init(status: 200, body: "!<arch>\ndeb-bytes", headers: ["Content-Type": "application/vnd.debian.binary-package"])
         }
         let client = storeClient()
         client.updateAccountToken("acct_token")
+        client.updateDeviceToken("dev_token")
         let expectation = expectation(description: "download ok")
         client.downloadPackage(forRepo: "main", name: "paidapp", version: "1.0.0", architecture: "iphoneos-arm64") { data, error in
             XCTAssertNil(error)
             XCTAssertEqual(String(data: data ?? Data(), encoding: .utf8), "!<arch>\ndeb-bytes")
+            expectation.fulfill()
+        }
+        wait(for: [expectation], timeout: 5)
+    }
+
+    func testDownloadMapsDeviceRequiredError() {
+        MockURLProtocol.handler = { _ in
+            .init(status: 403, body: #"{"error":{"code":"device_required","message":"Bind this device to your account before downloading"}}"#)
+        }
+        let client = storeClient()
+        client.updateAccountToken("acct_token")
+        let expectation = expectation(description: "device required")
+        client.downloadPackage(forRepo: "main", name: "paidapp", version: "1.0.0", architecture: "iphoneos-arm64") { data, error in
+            XCTAssertNil(data)
+            let nsError = error as NSError?
+            XCTAssertEqual(nsError?.code, SydiaSDKErrorCode.deviceRequired.rawValue)
+            XCTAssertEqual(nsError?.localizedDescription, "Bind this device to your account before downloading")
+            expectation.fulfill()
+        }
+        wait(for: [expectation], timeout: 5)
+    }
+
+    // MARK: - Account devices
+
+    func testRegisterListAndRemoveDevices() {
+        MockURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            let method = request.httpMethod ?? ""
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer acct_token")
+            if path == "/store/v1/me/devices" && method == "POST" {
+                let body = MockURLProtocol.bodyJSON(request)
+                XCTAssertEqual(body["id"] as? String, "device-1234")
+                XCTAssertEqual(body["name"] as? String, "iPhone")
+                return .init(status: 201, body: #"{"device_id":"device-1234","device_token":"dtok_1","name":"iPhone"}"#)
+            }
+            if path == "/store/v1/me/devices" && method == "GET" {
+                return .init(body: """
+                {"account_id":"acc_1","max_devices":5,"devices":[
+                  {"device_id":"device-1234","account_id":"acc_1","name":"iPhone","created_at":"2026-12-29T04:00:00Z","last_seen_at":"2026-12-29T04:01:00Z"}
+                ]}
+                """)
+            }
+            if path == "/store/v1/me/devices/device-1234" && method == "DELETE" {
+                return .init(body: #"{"deleted":true}"#)
+            }
+            XCTFail("unexpected request \(method) \(path)")
+            return .init(status: 404, body: "{}")
+        }
+        let client = storeClient()
+        client.updateAccountToken("acct_token")
+
+        let registered = expectation(description: "register device")
+        client.registerDevice(withID: "device-1234", name: "iPhone") { registration, error in
+            XCTAssertNil(error)
+            XCTAssertEqual(registration?.deviceID, "device-1234")
+            XCTAssertEqual(registration?.deviceToken, "dtok_1")
+            XCTAssertEqual(registration?.name, "iPhone")
+            client.updateDeviceToken(registration?.deviceToken)
+            registered.fulfill()
+        }
+        wait(for: [registered], timeout: 5)
+        XCTAssertEqual(client.deviceToken, "dtok_1")
+
+        let listed = expectation(description: "list devices")
+        client.fetchDevices { devices, error in
+            XCTAssertNil(error)
+            XCTAssertEqual(devices?.count, 1)
+            XCTAssertEqual(devices?[0].deviceID, "device-1234")
+            XCTAssertEqual(devices?[0].name, "iPhone")
+            listed.fulfill()
+        }
+        wait(for: [listed], timeout: 5)
+
+        let removed = expectation(description: "remove device")
+        client.removeDevice(withID: "device-1234") { success, error in
+            XCTAssertNil(error)
+            XCTAssertTrue(success)
+            removed.fulfill()
+        }
+        wait(for: [removed], timeout: 5)
+    }
+
+    func testRegisterDeviceMapsDeviceLimitError() {
+        MockURLProtocol.handler = { _ in
+            .init(status: 409, body: #"{"error":{"code":"device_limit_reached","message":"This account has reached its device limit"}}"#)
+        }
+        let client = storeClient()
+        client.updateAccountToken("acct_token")
+        let expectation = expectation(description: "device limit")
+        client.registerDevice(withID: "device-1234", name: nil) { registration, error in
+            XCTAssertNil(registration)
+            let nsError = error as NSError?
+            XCTAssertEqual(nsError?.code, SydiaSDKErrorCode.deviceLimitReached.rawValue)
             expectation.fulfill()
         }
         wait(for: [expectation], timeout: 5)

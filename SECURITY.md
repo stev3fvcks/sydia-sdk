@@ -11,9 +11,19 @@ open a public issue for security problems.
 
 ## Security notes
 
-- **Tokens are bearer secrets.** `accountToken` and `deviceToken` are sent as
-  `Authorization: Bearer …` over HTTPS. Store them in the Keychain; never log
-  them or include them in crash reports.
+- **Tokens are bearer secrets.** `accountToken` and push `deviceToken` are sent
+  as `Authorization: Bearer …` over HTTPS; the account-bound device token is
+  sent as `X-Sydia-Device-Token` on licensed downloads. Store account token,
+  recovery key and device token in the Keychain; never log them or include them
+  in crash reports.
+- **Recovery keys are single-use.** A successful `recoverAccount` invalidates
+  the previous account token and recovery key; persist the returned values
+  immediately and overwrite the old ones. Losing the recovery key and all
+  devices means the account cannot be restored.
+- **Device limits / revocation.** The server caps bound devices per account and
+  rejects downloads without a bound device token when device binding is
+  enforced. Removing the current device invalidates its token; re-register the
+  same device id to rotate it.
 - **HTTPS only.** Point the clients at `https://` origins. `NSURLSession`
   enforces App Transport Security; plain HTTP is only acceptable against a
   loopback development server.

@@ -13,5 +13,11 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - name: Build and test the SDK
+      - name: Build and test the SDK (macOS host tests)
         run: swift test
+      - name: Build the Objective-C core for iOS device (iOS 12 deployment target)
+        run: |
+          xcodebuild -scheme SydiaSDK \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath derivedData \
+            CODE_SIGNING_ALLOWED=NO build

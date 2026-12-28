@@ -45,7 +45,7 @@
     request.HTTPMethod = method;
     request.timeoutInterval = authenticated ? 40 : 30;
     [request setValue:@"application/json" forHTTPHeaderField:@"Accept"];
-    [request setValue:@"SydiaSDK/0.1.0" forHTTPHeaderField:@"User-Agent"];
+    [request setValue:@"SydiaSDK/0.2.0" forHTTPHeaderField:@"User-Agent"];
     if (authenticated) {
         if (self.deviceToken.length == 0) {
             if (error) { *error = SydiaError(SydiaSDKErrorNotConfigured, @"No push device token configured"); }

@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.2.0] - 2026-12-29
+
+### Added
+
+- **Checkout URLs**: `SydiaOrder.checkoutURL` / `paymentProvider` expose the
+  hosted Stripe Checkout session returned by `POST /store/v1/orders` when the
+  server uses `payment_provider = "stripe"`.
+- **Account recovery**: `createAccount` exposes the single-use `recoveryKey`;
+  `recoverAccountWithRecoveryKey:completion:` rotates the account token and
+  recovery key via `POST /store/v1/accounts/recover`.
+- **Account-bound devices** (App-Store-style download authorization):
+  `registerDeviceWithID:name:completion:` (`POST /store/v1/me/devices`),
+  `fetchDevicesWithCompletion:` and `removeDeviceWithID:completion:`;
+  `SydiaDeviceRegistration` / `SydiaAccountDevice` models; `deviceToken`
+  property and `X-Sydia-Device-Token` header on licensed downloads; error
+  codes `SydiaSDKErrorDeviceRequired` (7) and
+  `SydiaSDKErrorDeviceLimitReached` (8).
+- **All-repo catalog**: `fetchAllProductsWithCompletion:` (`GET /store/v1/products`).
+- **Product metadata**: `SydiaProduct` now exposes `title`, `synopsis`,
+  `version`, `architecture`, `section`, `sizeBytes`, `installedSizeKiB`,
+  `sha256` and `depends` so apps can render a store and verify downloads.
+- 17 tests (was 11): recovery, all-products, device register/list/remove,
+  device-required/device-limit error mapping, checkout URL decoding, enriched
+  product metadata, device header on downloads.
+
+### Changed
+
+- User-Agent is `SydiaSDK/0.2.0`; `SydiaSDKSwift.version` is `0.2.0`.
+- CI also builds `SydiaSDK` for generic iOS device (iOS 12 deployment target)
+  with `xcodebuild`, in addition to `swift test` on macOS.
+
 ## [0.1.0] - 2026-12-29
 
 ### Added

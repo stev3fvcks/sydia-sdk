@@ -12,13 +12,21 @@ typedef NS_ENUM(NSInteger, SydiaSDKErrorCode) {
     SydiaSDKErrorHTTP = 4,
     SydiaSDKErrorDecoding = 5,
     SydiaSDKErrorEntitlementRequired = 6,
+    SydiaSDKErrorDeviceRequired = 7,
+    SydiaSDKErrorDeviceLimitReached = 8,
 };
 
-/// Anonymous store account returned by `POST /store/v1/accounts`. The token is
-/// shown once and is only stored as a SHA-256 digest by the server.
+/// Anonymous store account returned by `POST /store/v1/accounts` and
+/// `POST /store/v1/accounts/recover`. The account token and the single-use
+/// recovery key are shown once and only stored as SHA-256 digests by the
+/// server. Persist both in the Keychain.
 @interface SydiaAccount : NSObject
 @property (nonatomic, copy, readonly) NSString *accountID;
 @property (nonatomic, copy, readonly) NSString *accountToken;
+/// Single-use recovery key (`rec_…`). Use it with
+/// `recoverAccountWithRecoveryKey:completion:` to rotate the token on a new
+/// device; each successful recovery returns a new recovery key.
+@property (nonatomic, copy, readonly, nullable) NSString *recoveryKey;
 - (nullable instancetype)initWithDictionary:(NSDictionary *)dictionary;
 @end
 
@@ -28,6 +36,18 @@ typedef NS_ENUM(NSInteger, SydiaSDKErrorCode) {
 @property (nonatomic, copy, readonly) NSString *name;
 @property (nonatomic, assign, readonly) NSInteger priceCents;
 @property (nonatomic, copy, readonly) NSString *currency;
+/// Latest package metadata supplied by the store catalog.
+@property (nonatomic, copy, readonly) NSString *title;
+@property (nonatomic, copy, readonly) NSString *synopsis;
+@property (nonatomic, copy, readonly) NSString *version;
+@property (nonatomic, copy, readonly) NSString *architecture;
+@property (nonatomic, copy, readonly) NSString *section;
+/// `.deb` download size in bytes (0 when unknown).
+@property (nonatomic, assign, readonly) long long sizeBytes;
+/// Installed size in KiB, when published.
+@property (nonatomic, strong, readonly, nullable) NSNumber *installedSizeKiB;
+@property (nonatomic, copy, readonly, nullable) NSString *sha256;
+@property (nonatomic, copy, readonly, nullable) NSString *depends;
 - (nullable instancetype)initWithDictionary:(NSDictionary *)dictionary;
 /// `$2.99` for USD, `2.99 EUR` otherwise.
 @property (nonatomic, copy, readonly) NSString *formattedPrice;
@@ -49,6 +69,12 @@ typedef NS_ENUM(NSInteger, SydiaOrderStatus) {
 @property (nonatomic, assign, readonly) SydiaOrderStatus status;
 @property (nonatomic, copy, readonly, nullable) NSString *providerTransactionID;
 @property (nonatomic, assign, readonly) BOOL simulated;
+/// Hosted checkout URL returned by `POST /store/v1/orders` when the server
+/// uses the Stripe checkout adapter. Open it in a browser / Safari view
+/// controller; the server completes the order from its signed Stripe webhook.
+@property (nonatomic, copy, readonly, nullable) NSString *checkoutURL;
+/// `webhook` or `stripe` when reported by the server.
+@property (nonatomic, copy, readonly, nullable) NSString *paymentProvider;
 - (nullable instancetype)initWithDictionary:(NSDictionary *)dictionary;
 @property (nonatomic, copy, readonly) NSString *statusString;
 @end
@@ -75,6 +101,27 @@ typedef NS_ENUM(NSInteger, SydiaOrderStatus) {
 @property (nonatomic, copy, readonly) NSString *product;
 @property (nonatomic, copy, readonly) NSString *orderID;
 @property (nonatomic, strong, readonly) SydiaReceipt *receipt;
+- (nullable instancetype)initWithDictionary:(NSDictionary *)dictionary;
+@end
+
+/// Result of `POST /store/v1/me/devices` (account-bound device authorization).
+@interface SydiaDeviceRegistration : NSObject
+@property (nonatomic, copy, readonly) NSString *deviceID;
+/// Device bearer token shown once. Send it in `X-Sydia-Device-Token` for
+/// licensed downloads (via `SydiaStoreClient.deviceToken`).
+@property (nonatomic, copy, readonly) NSString *deviceToken;
+@property (nonatomic, copy, readonly, nullable) NSString *name;
+- (nullable instancetype)initWithDictionary:(NSDictionary *)dictionary;
+@end
+
+/// A device bound to an account, as listed by `GET /store/v1/me/devices`.
+/// Token digests are never returned by the server.
+@interface SydiaAccountDevice : NSObject
+@property (nonatomic, copy, readonly) NSString *deviceID;
+@property (nonatomic, copy, readonly) NSString *accountID;
+@property (nonatomic, copy, readonly, nullable) NSString *name;
+@property (nonatomic, copy, readonly) NSString *createdAt;
+@property (nonatomic, copy, readonly) NSString *lastSeenAt;
 - (nullable instancetype)initWithDictionary:(NSDictionary *)dictionary;
 @end
 

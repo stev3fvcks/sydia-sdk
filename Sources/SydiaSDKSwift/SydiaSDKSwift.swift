@@ -10,7 +10,7 @@ import CryptoKit
 /// receipts and small conveniences. The Objective-C API is re-exported so
 /// `import SydiaSDKSwift` is the only import a Swift app needs.
 public enum SydiaSDKSwift {
-    public static let version = "0.1.0"
+    public static let version = "0.2.0"
 
     /// The exact bytes the server signs: compact JSON of the receipt payload
     /// with keys in the fixed order `v, account_id, repo, product, order_id,

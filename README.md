@@ -58,11 +58,32 @@ Objective-C only older target:
 ```swift
 let store = SydiaStoreClient(baseURL: URL(string: "https://repo.sydia.dev")!)
 
-// 1. Once per install: create an anonymous account and persist the token in
-//    the Keychain (the server stores only its SHA-256 digest and shows it once).
+// 1. Once per install: create an anonymous account and persist the token and
+//    recovery key in the Keychain (the server stores only SHA-256 digests and
+//    shows both once). The recovery key restores the account on a new device.
 store.createAccount { account, error in
     guard let account else { return }
-    Keychain.save(account.accountToken, for: "sydia.account")
+    Keychain.save(account.accountToken, for: "sydia.account.token")
+    Keychain.save(account.recoveryKey, for: "sydia.account.recovery")
+    store.updateAccountToken(account.accountToken)
+}
+
+// 1b. Bind this device (App-Store-style download authorization). Paid
+//     downloads require X-Sydia-Device-Token when the server enforces device
+//     binding (the default). Re-registering the same id rotates the token.
+let deviceID = Keychain.loadOrCreateDeviceID()
+store.registerDevice(withID: deviceID, name: "iPhone") { registration, error in
+    guard let registration else { return }
+    Keychain.save(registration.deviceToken, for: "sydia.device.token")
+    store.updateDeviceToken(registration.deviceToken)
+}
+
+// 1c. Restore the account on a new device with its recovery key (rotates the
+//     account token and issues a new recovery key; the old token stops working):
+store.recoverAccount(withRecoveryKey: savedRecoveryKey) { account, error in
+    guard let account else { return }
+    Keychain.save(account.accountToken, for: "sydia.account.token")
+    Keychain.save(account.recoveryKey, for: "sydia.account.recovery")
     store.updateAccountToken(account.accountToken)
 }
 
@@ -71,10 +92,16 @@ store.fetchProducts(forRepo: "main") { products, error in
     // product.name, product.priceCents, product.currency, product.formattedPrice
 }
 
-// 3. Buy: create an order, complete payment with your provider adapter
-//    (the adapter calls the server webhook), then refresh entitlements.
+// 3. Buy: create an order. With commerce.payment_provider = "stripe" the
+//    server creates a Stripe Checkout Session and order.checkoutURL is the
+//    hosted checkout page to open in a browser / SFSafariViewController. The
+//    server marks the order paid from its signed Stripe webhook; then refresh
+//    entitlements. In generic webhook mode hand order.orderID + amountCents to
+//    your provider adapter, then refresh.
 store.createOrder(forRepo: "main", product: "paidapp") { order, _ in
-    // hand order.orderID + amountCents to your payment flow, then:
+    if let checkout = order.checkoutURL {
+        // open checkout in SFSafariViewController, then poll fetchOrder / refresh:
+    }
     store.fetchEntitlements { entitlements, _ in
         // entitlement.receipt is the signed proof of purchase
     }
@@ -87,30 +114,41 @@ store.fetchEntitlements { entitlements, _ in }
 let meta = /* receipt_public_key from GET /store/v1/meta */
 let valid = SydiaSDKSwift.verifyReceipt(receipt, publicKeyBase64: meta.receiptPublicKey)
 
-// 6. Licensed download (requires the account token + entitlement):
+// 6. Licensed download (requires the account token, a bound device token when
+//    device binding is enforced, and an entitlement):
 store.downloadPackage(forRepo: "main", name: "paidapp", version: "1.0.0", architecture: "iphoneos-arm64") { data, error in
-    // error code SydiaSDKErrorEntitlementRequired (403) when not owned
+    // SydiaSDKErrorEntitlementRequired (403) when not owned,
+    // SydiaSDKErrorDeviceRequired (403) when this device is not bound
 }
 ```
 
-Payment flow in one line: `createOrder` → your payment provider (Stripe,
-PayPal, …) collects money and its adapter calls
-`POST /store/v1/webhooks/payments` on your `sydia-server` → the server marks
-the order paid and issues the entitlement + receipt → `fetchEntitlements`
-returns it. Development servers with `allow_simulated_payments = true` expose
+Payment flow in one line: `createOrder` → Stripe Checkout (or your own adapter
+calling `POST /store/v1/webhooks/payments`) collects money and the server's
+signed webhook marks the order paid, issues the entitlement + receipt →
+`fetchEntitlements` returns it. With `payment_provider = "stripe"` the order
+carries `checkoutURL`; the server verifies `Stripe-Signature` on
+`POST /store/v1/webhooks/stripe` and checks the exact amount and currency.
+Development servers with `allow_simulated_payments = true` expose
 `simulatePaymentForOrderID:completion:` for local testing.
 
 Anti-theft properties enforced by the server (see sydia-server docs):
 
 - prices are server-side only; `.deb` control files cannot set prices;
 - paid packages disappear from the public APT indexes and pool routes;
-- every paid download requires an account token with a matching entitlement;
+- every paid download requires an account token with a matching entitlement
+  and (by default) a device token bound to the account; accounts have a device
+  limit and devices can be revoked;
 - receipts are Ed25519-signed and verify offline;
-- payment webhooks are HMAC-SHA256 authenticated and amount-checked.
+- payment webhooks are HMAC-SHA256 authenticated (Stripe: timestamped
+  `Stripe-Signature`, 300 s tolerance) and amount/currency-checked;
+- accounts have a single-use recovery key that rotates the token (old token is
+  invalidated).
 
-Account tokens are bearer secrets — store them in the Keychain (or your own
-secure storage) and never log them. Accounts are anonymous; losing the token
-means losing access to the purchases, so back it up with your app's data.
+Account tokens, recovery keys and device tokens are bearer secrets — store
+them in the Keychain and never log them. Accounts are anonymous; the recovery
+key is the only way to restore purchases on another device, so prompt the user
+to save it. Losing the token, recovery key and all bound devices means losing
+access to the purchases.
 
 ## Push notifications
 
@@ -143,11 +181,13 @@ validated server-side (title ≤ 120 chars, body ≤ 1000 chars, JSON-object dat
 
 ## API surface
 
-`SydiaStoreClient`: `fetchMeta`, `createAccount`, `fetchProducts(forRepo:)`,
-`createOrder(forRepo:product:)`, `fetchOrder(withID:)`,
+`SydiaStoreClient`: `fetchMeta`, `createAccount`,
+`recoverAccount(withRecoveryKey:)`, `fetchProducts(forRepo:)`,
+`fetchAllProducts`, `createOrder(forRepo:product:)`, `fetchOrder(withID:)`,
 `simulatePayment(forOrderID:)` (dev only), `fetchEntitlements`,
-`ownsProduct:inRepo:`, `downloadPackage(forRepo:name:version:architecture:)`,
-`updateAccountToken:`.
+`ownsProduct:inRepo:`, `registerDevice(withID:name:)`, `fetchDevices`,
+`removeDevice(withID:)`, `downloadPackage(forRepo:name:version:architecture:)`,
+`updateAccountToken:`, `updateDeviceToken:`.
 
 `SydiaPushClient`: `registerDevice(withName:topics:)`, `updateTopics`,
 `unregister`, `poll(after:wait:)`, `updateDeviceToken:`.
@@ -175,8 +215,11 @@ messages (`SydiaSDKErrorCode`: `notConfigured`, `invalidArguments`, `network`,
 ## Development
 
 ```sh
-swift test        # 11 tests on macOS: store/push clients via URLProtocol,
-                  # Ed25519 receipt verification, error mapping
+swift test        # 17 tests on macOS: store/push clients via URLProtocol,
+                  # recovery/devices/checkout metadata, Ed25519 receipt
+                  # verification, error mapping
+xcodebuild -scheme SydiaSDK -destination 'generic/platform=iOS' \
+  -derivedDataPath derivedData CODE_SIGNING_ALLOWED=NO build   # iOS 12 target
 ```
 
 ## License

@@ -42,6 +42,7 @@ static NSArray<NSString *> *SYStringArray(id value) {
     if (!accountID || !token) { return nil; }
     _accountID = [accountID copy];
     _accountToken = [token copy];
+    _recoveryKey = [SYNullableString(dictionary[@"recovery_key"]) copy];
     return self;
 }
 @end
@@ -56,6 +57,17 @@ static NSArray<NSString *> *SYStringArray(id value) {
     _name = [name copy];
     _priceCents = SYInteger(dictionary[@"price_cents"]);
     _currency = [SYString(dictionary[@"currency"]) copy];
+    NSString *title = SYNullableString(dictionary[@"title"]);
+    _title = [(title.length > 0 ? title : name) copy];
+    _synopsis = [SYString(dictionary[@"synopsis"]) copy];
+    _version = [SYString(dictionary[@"version"]) copy];
+    _architecture = [SYString(dictionary[@"architecture"]) copy];
+    _section = [SYString(dictionary[@"section"]) copy];
+    _sizeBytes = SYLongLong(dictionary[@"size_bytes"]);
+    id installed = dictionary[@"installed_size_kib"];
+    _installedSizeKiB = [installed isKindOfClass:[NSNumber class]] ? (NSNumber *)installed : nil;
+    _sha256 = [SYNullableString(dictionary[@"sha256"]) copy];
+    _depends = [SYNullableString(dictionary[@"depends"]) copy];
     return self;
 }
 - (NSString *)formattedPrice {
@@ -85,6 +97,8 @@ static NSArray<NSString *> *SYStringArray(id value) {
              : SydiaOrderStatusUnknown;
     _providerTransactionID = [SYNullableString(dictionary[@"provider_txn_id"]) copy];
     _simulated = [dictionary[@"simulated"] respondsToSelector:@selector(boolValue)] ? [dictionary[@"simulated"] boolValue] : NO;
+    _checkoutURL = [SYNullableString(dictionary[@"checkout_url"]) copy];
+    _paymentProvider = [SYNullableString(dictionary[@"payment_provider"]) copy];
     return self;
 }
 - (NSString *)statusString {
@@ -128,6 +142,35 @@ static NSArray<NSString *> *SYStringArray(id value) {
     if ([receiptDict isKindOfClass:[NSDictionary class]]) {
         _receipt = [[SydiaReceipt alloc] initWithDictionary:receiptDict];
     }
+    return self;
+}
+@end
+
+@implementation SydiaDeviceRegistration
+- (nullable instancetype)initWithDictionary:(NSDictionary *)dictionary {
+    self = [super init];
+    if (!self) { return nil; }
+    NSString *deviceID = SYNullableString(dictionary[@"device_id"]);
+    NSString *token = SYNullableString(dictionary[@"device_token"]);
+    if (!deviceID || !token) { return nil; }
+    _deviceID = [deviceID copy];
+    _deviceToken = [token copy];
+    _name = [SYNullableString(dictionary[@"name"]) copy];
+    return self;
+}
+@end
+
+@implementation SydiaAccountDevice
+- (nullable instancetype)initWithDictionary:(NSDictionary *)dictionary {
+    self = [super init];
+    if (!self) { return nil; }
+    NSString *deviceID = SYNullableString(dictionary[@"device_id"]);
+    if (!deviceID) { return nil; }
+    _deviceID = [deviceID copy];
+    _accountID = [SYString(dictionary[@"account_id"]) copy];
+    _name = [SYNullableString(dictionary[@"name"]) copy];
+    _createdAt = [SYString(dictionary[@"created_at"]) copy];
+    _lastSeenAt = [SYString(dictionary[@"last_seen_at"]) copy];
     return self;
 }
 @end
